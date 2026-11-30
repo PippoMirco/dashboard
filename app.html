@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Dashboard</title>
+<style>
+  body { margin: 0; padding: 24px; background: #0b1120; color: #e5e7eb; font: 16px/1.5 system-ui, sans-serif; }
+  a { color: #56B4E9; }
+</style>
+</head>
+<body>
+<p>Die Seite wird geöffnet. <a id="weiter" href="./">Hier geht es weiter</a>, falls nichts passiert.</p>
+<script>
+/* Weiche für Knöpfe aus Telegram, seit v660. Die Adresse …/dashboard/app.html?zu=radio gehört auf Mircos Handy der Dashboard-App:
+   Android öffnet dort gleich die App mit der passenden Seite, diese Datei wird dann gar nicht geladen. Überall sonst (PC, iPhone,
+   Handy ohne die App) landet man hier und wird auf die gewohnte Seite weitergeschickt, etwa …/dashboard/radio/.
+   Hier steht keine Adresse des Dashboards und kein Code. zu darf nur ein Ordnername sein, damit die Weiche nirgendwo anders hinführt. */
+(function () {
+  var zu = '';
+  try { zu = String(new URLSearchParams(location.search).get('zu') || '').toLowerCase(); } catch (e) {}
+  if (!/^[a-z0-9-]{1,30}$/.test(zu)) zu = '';
+  var ziel = './' + (zu ? zu + '/' : '');
+  document.getElementById('weiter').setAttribute('href', ziel);
+  location.replace(ziel);
+})();
+</script>
+</body>
+</html>
