@@ -204,6 +204,13 @@
   function dateiVon(tab) { return EIGEN.indexOf(tab) !== -1 ? tab : 'dashboard'; }
 
   /** Aus welchem unserer Rahmen kommt die Nachricht? Bei Google steckt die eigentliche Seite zwei Rahmen tief darin. */
+  function vollbildHolen() {
+    try {
+      if (document.fullscreenElement || !document.documentElement.requestFullscreen) return;
+      var v = document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+      if (v && v.catch) v.catch(function () {});
+    } catch (e) {}
+  }
   function rahmenVon(quelle) {
     try {
       var w = quelle;
@@ -418,6 +425,9 @@
     if (!vorn) return;
     // „gerollt“: Die Seite steht an der Stelle, bis zu der im Bild gescrollt wurde. Jetzt darf das Bild weichen.
     if (d.was === 'gerollt') { if (rollWarten && d.nr === rollWarten.nr) rollWarten.weiter(); return; }
+    // „vollbild“ (seit v796): Die Kommandozentrale wurde angetippt. Steht das Fenster nicht im Vollbild, geht es wieder hinein.
+    // Chrome erlaubt das nur kurz nach einem Antippen, das in der Seite gilt auch für diese Rahmenseite. Kein Abruf bei Google.
+    if (d.was === 'vollbild') { vollbildHolen(); return; }
     // „getippt“: Antwort auf einen weitergereichten Tipp. Hat die Seite den Knopf gedrückt, weicht das Bild.
     if (d.was === 'getippt') {
       if (d.ok === true) { if (tippLauf === bildLauf) bildWeg(true, true); }
