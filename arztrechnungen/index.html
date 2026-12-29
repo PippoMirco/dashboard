@@ -303,7 +303,7 @@
     // Eine vorgeladene Seite, die schon „da“ ist, hat „ruhe“ bekommen. Sie wird geweckt, sobald sie „bereit“ meldet.
     if (f.da) f.wecken = true;
     nachVorn(f);
-    wunschWeg();
+    wunschWeg(); zielWeg();
     bildZeigen(tab);
     // Von außen lässt sich nicht sehen, ob Google im Rahmen etwas anzeigt. Deshalb kommt nach einer Weile
     // ein kleiner Hinweis mit Auswegen. Meldet sich das Dashboard vorher (Nachricht „da“), bleibt er weg.
@@ -345,7 +345,7 @@
   document.getElementById('direkt').addEventListener('click', function () { var a = lesen(); if (a) window.open(a, '_blank', 'noopener'); });
   document.getElementById('neuLaden').addEventListener('click', function () { var a = lesen(); if (a) zeigen(a, startTab(), true); });
   // Mit der Adresse gehen auch alle Sofortbilder dieses Geräts (seit v566) und die gemerkten Wege (seit v575).
-  document.getElementById('vergessen').addEventListener('click', function () { loeschen(); bilderVergessen(); wegeVergessen(); einrichtenZeigen(''); });
+  document.getElementById('vergessen').addEventListener('click', function () { ausgang = []; loeschen(); bilderVergessen(); wegeVergessen(); einrichtenZeigen(''); });
   document.getElementById('hilfeZu').addEventListener('click', function () { hilfe.style.display = 'none'; });
   // Notausgang seit v575: Hängt eine alte Fassung dieser Rahmenseite im Zwischenspeicher, holt dieser Knopf sie frisch von GitHub.
   document.getElementById('frisch').addEventListener('click', frischHolen);
@@ -370,7 +370,7 @@
       if (f.anmeldung) {
         bilderVergessen(); wegeVergessen(); bildSperre = true;
         if (vorn) { bildWeg(false); beckenLeeren(f); } else rahmenWeg(f);
-      } else bildSperre = false;
+      } else { bildSperre = false; if (f.datei === 'dashboard' && ausgang.length) { ausgangMerken(); hakenSenden(); } }
       // Eine Seite, die im Hintergrund lädt (vorgeladen oder gerade verlassen), bekommt gleich „ruhe“: keine wiederkehrenden Abrufe.
       if (!vorn) { if (!f.anmeldung) senden(f, { was: 'ruhe' }); return; }
       clearTimeout(wecker); hilfe.style.display = 'none';
@@ -384,6 +384,9 @@
     if (d.was === 'bereit' && tabOk) {
       f.bereit = true;
       if (!vorn) return;
+      // Seit v1052: Der Tipp auf einen Bereich ist unterwegs, diese Meldung gilt noch der alten Ansicht. Weiter geht es bei „getippt“.
+      if (zielBild && !zielBild.getippt && zielBild.tab !== d.tab && tippFolge.length) { clearTimeout(wecker); return; }
+      zielWeg();
       clearTimeout(wecker); hilfe.style.display = 'none';
       if (f.wecken) { f.wecken = false; senden(f, { was: 'wieder', tab: f.tab, nr: 0, pause: 0 }); }
       bildWeg(true);
@@ -396,15 +399,18 @@
     }
     // „bild“: ein frisches Bild der Seite zum Merken. Nur für Seiten aus BILDER.
     if (d.was === 'bild' && tabOk && BILDER.indexOf(d.tab) !== -1) { if (!bildSperre) bildMerken(d, e.source, e.origin); return; }
+    // Seit v1052, nur vom großen Dashboard: „start“ (Aufgaben von heute) und „haken-fertig“ (ein Haken aus dem Bild ist gespeichert).
+    if (d.was === 'start') { if (f.datei === 'dashboard') startMerken(d); return; }
+    if (d.was === 'haken-fertig') { if (f.datei === 'dashboard' && typeof d.auftrag === 'string') hakenFertig(d); return; }
     // „vergessen“: Notaus, alle Geräte abgemeldet oder neuer Zugangscode. Alle Bilder dieses Geräts weg, und alle anderen wachen
     // Seiten gleich mit, damit keine von ihnen später mit einem alten Stand wieder nach vorn kommt.
-    if (d.was === 'vergessen') { bilderVergessen(); wegeVergessen(); bildSperre = true; bildWeg(false); beckenLeeren(vorn ? f : aktiv); return; }
+    if (d.was === 'vergessen') { bilderVergessen(); wegeVergessen(); bildSperre = true; bildWeg(false); beckenLeeren(vorn ? f : aktiv); ausgang = []; return; }
     // „wach“: Antwort auf „wieder“. Die wache Seite zeigt den gewünschten Bereich, sie kommt ohne Neuladen nach vorn.
     if (d.was === 'wach') {
       if (!frage || frage.f !== f || d.nr !== frage.nr) return;
       var fr = frage;
       frage = null; clearTimeout(frageUhr); clearTimeout(wecker); hilfe.style.display = 'none';
-      wunschWeg();
+      wunschWeg(); zielWeg();
       bildWeg(false);
       nachVorn(f);
       f.tab = fr.tab;
@@ -430,13 +436,28 @@
     if (d.was === 'vollbild') { vollbildHolen(); return; }
     // „getippt“: Antwort auf einen weitergereichten Tipp. Hat die Seite den Knopf gedrückt, weicht das Bild.
     if (d.was === 'getippt') {
+      // Seit v1052: Der Tipp hat einen Bereich geöffnet, dessen Bild schon da liegt (oder gerade geholt wird). Es bleibt, bis der Bereich
+      // „bereit“ meldet. War die Seite vorher schon fertig, meldet sie „laedt“, falls sie noch etwas holt, sonst weicht das Bild gleich.
+      if (tippFolge.shift() === 'bereich' && zielBild) {
+        var zb = zielBild;
+        zb.getippt = true;
+        if (d.ok !== true) { zielBild = null; bildWeg(true, true); return; }
+        if (f.bereit) setTimeout(function () { if (zielBild === zb) { zielBild = null; bildWeg(true, true); vorladenBald(); } }, 150);
+        else { clearTimeout(bildWecker); bildWecker = setTimeout(function () { zielWeg(); bildWeg(true); }, BILD_NACH_DA); }
+        return;
+      }
       if (d.ok === true) { if (tippLauf === bildLauf) bildWeg(true, true); }
       else { druckWeg(); standSetzen(''); }
       return;
     }
     // „laedt“ (seit v575): Im Dashboard wurde ein Bereich geöffnet, der seine Daten erst holt. Bis er „bereit“ meldet, liegt sein
     // letztes Bild darüber, statt dass man auf „lädt …“ schaut.
-    if (d.was === 'laedt' && tabOk && BILDER.indexOf(d.tab) !== -1) { f.tab = d.tab; f.bereit = false; wunschWeg(); bildZeigen(d.tab); return; }
+    if (d.was === 'laedt' && tabOk && BILDER.indexOf(d.tab) !== -1) { 
+      f.tab = d.tab; f.bereit = false; wunschWeg(); zielWeg();
+      // Seit v1052: Liegt genau dieses Bild schon da, bleibt es einfach liegen.
+      if (!bildAn || bildTab !== d.tab) bildZeigen(d.tab);
+      return;
+    }
     // Seitenwechsel im Rahmen (Startseite, Aufgaben, Arbeit): Das Dashboard nennt nur den Namen der Seite, nie eine Adresse.
     // „code“ kommt von der Anmeldeseite: Dashboard mit dem eingetippten Code im Rahmen neu laden.
     if ((d.was === 'gehe' || d.was === 'code') && tabOk) {
@@ -482,7 +503,8 @@
      Die Seiten des Dashboards schicken, wenn sie fertig gezeichnet sind, ein Bild ihres Inhalts (HTML ohne Skripte, dazu einmal
      ihre Gestaltung). Hier wird je Seite (tab) das letzte Bild gemerkt und beim nächsten Öffnen sofort gezeigt, während das echte
      Dashboard dahinter lädt. Meldet es „bereit“, blendet das Bild aus. Regeln:
-     - Ansehen und scrollen, sonst nichts. Das Bild läuft in einem Rahmen ohne allow-scripts, sein Inhalt ist stillgelegt (inert,
+     - Ansehen und scrollen, sonst nichts (einzige Ausnahme seit v1052: Aufgaben abhaken auf der Startseite, siehe „Startseite sofort
+       bedienen“ weiter unten). Das Bild läuft in einem Rahmen ohne allow-scripts, sein Inhalt ist stillgelegt (inert,
        dazu pointer-events: none): kein Skript, keine Eingabe, kein Haken, kein Link. Scrollen macht der Browser selbst, deshalb
        geht es sofort und fühlt sich an wie auf der echten Seite. Weicht das Bild, geht die Scrollposition an die echte Seite
        („rollen“), sie springt erst dorthin und das Bild blendet danach aus.
@@ -642,6 +664,7 @@
   function bilderVergessen() {
     cssBekannt = [];
     schluesselVersprechen = null;
+    startDaten = null;
     ['bilder', 'css', 'schluessel'].forEach(function (n) { speicher(n, 'readwrite', function (s) { return s.clear(); }).catch(function () {}); });
   }
 
@@ -667,13 +690,14 @@
     standLeiste.style.display = 'block';
   }
 
-  /** Zeigt das gemerkte Bild der Seite sofort, falls es eins gibt. Das echte Dashboard lädt derweil dahinter. */
-  function bildZeigen(tab) {
+  /** Zeigt das gemerkte Bild der Seite sofort, falls es eins gibt. Das echte Dashboard lädt derweil dahinter.
+      wechsel (seit v1052): Es liegt schon ein Bild da, es bleibt, bis das neue gelesen ist. Liefert ein Versprechen: true, wenn ein Bild da ist. */
+  function bildZeigen(tab, wechsel) {
     var lauf = ++bildLauf;
-    bildWeg(false);
-    if (BILDER.indexOf(tab) === -1) return;
+    if (!wechsel) bildWeg(false);
+    if (BILDER.indexOf(tab) === -1) return Promise.resolve(false);
     var eintrag;
-    speicher('bilder', 'readonly', function (s) { return s.get(tab); }).then(function (e) {
+    return speicher('bilder', 'readonly', function (s) { return s.get(tab); }).then(function (e) {
       if (!e || lauf !== bildLauf) return null;
       if (!(e.zuletzt >= Date.now() - BILD_TAGE * 24 * 3600 * 1000)) return null;
       eintrag = e;
@@ -683,22 +707,24 @@
       return speicher('css', 'readonly', function (s) { return s.get(inhalt.cssId); }).then(function (c) {
         return c ? entschluesseln(c).then(function (css) { return { inhalt: inhalt, css: css }; }) : null;
       });
-    }).then(function (x) {
+    }).then(function (x) { return x && tab === '' ? startGelesen.then(function () { return x; }) : x; }).then(function (x) {
       // Kam die echte Seite schon an (oder wurde inzwischen gewechselt), wird nichts mehr gezeigt.
-      if (!x || lauf !== bildLauf || !aktiv || aktiv.bereit || aktiv.anmeldung) return;
+      if (!x || lauf !== bildLauf || !aktiv || (aktiv.bereit && !wechsel) || aktiv.anmeldung) return false;
       // Zusatz zur Gestaltung der Seite: nichts bewegt sich von selbst, nichts lässt sich anfassen (zweites Netz neben inert),
       // kein Wartezeiger. Scrollen bleibt, das macht der Browser. Ein gemerkter Tipp sieht kurz gedrückt aus.
       var extra = '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}'
         + 'html{cursor:default!important;scroll-behavior:auto!important}'
         + 'html[data-nur-ansehen] body,html[data-nur-ansehen] body *{pointer-events:none!important;-webkit-user-select:none!important;user-select:none!important}'
         + '[data-gedrueckt]{filter:brightness(1.35)!important;outline:2px solid #56B4E9!important;outline-offset:1px!important}'
-        + (tab === 'trading' || tab === 'medikamente' ? 'body{opacity:.42!important;filter:grayscale(.7)!important}' : '');
+        + (tab === 'trading' || tab === 'medikamente' ? 'body{opacity:.42!important;filter:grayscale(.7)!important}' : '')
+        + (tab === '' ? 'html[data-anderer-tag] :is(#uebTermine,#uebTag){opacity:.42!important;filter:grayscale(.7)!important}' : '');
       // Für jedes Bild ein frischer Rahmen (bildFrisch): So entsteht kein Schritt im Verlauf des Browsers, die Zurück-Taste führt
       // gleich zur Seite davor und nicht erst durch alte Bilder.
       bildFrisch();
       bildRahmen.onload = function () {
         if (lauf !== bildLauf || !bildAn) return;
         if (messung && messung.bild < 0) messung.bild = Math.round(performance.now() - messung.start);
+        if (tab === '') startBeleben();
         bildLauschen();
       };
       // base target=_blank: Sollte ein Link doch einmal einen Klick bekommen (alter Browser ohne inert), ginge er in ein neues
@@ -715,7 +741,8 @@
       speicher('bilder', 'readwrite', function (s) { return s.put(eintrag); }).catch(function () {});
       // Ist die Seite schon da, meldet aber kein „bereit“ (ältere Fassung, Daten hängen), weicht das Bild nach BILD_NACH_DA trotzdem.
       if (aktiv.da) { clearTimeout(bildWecker); bildWecker = setTimeout(function () { bildWeg(true); }, BILD_NACH_DA); }
-    }).catch(function () {});
+      return true;
+    }).catch(function () { return false; });
   }
 
   /** Tauscht den Rahmen des Bilds gegen einen frischen, leeren und unsichtbaren aus. Ein Rahmen, der nur einmal gefüllt und dann
@@ -807,6 +834,16 @@
       bildTipp(ev.clientX, ev.clientY, ev.ctrlKey || ev.metaKey);
     }, true);
     doc.addEventListener('pointercancel', function () { start = null; }, true);
+    // Seit v1052: Über einem Knopf, der schon im Bild reagiert, wird der Mauszeiger zur Hand, wie auf der echten Seite.
+    var zeigerUhr = 0;
+    doc.addEventListener('pointermove', function (ev) {
+      if (ev.pointerType !== 'mouse' || zeigerUhr) return;
+      var x = ev.clientX, y = ev.clientY;
+      zeigerUhr = setTimeout(function () {
+        zeigerUhr = 0;
+        try { doc.documentElement.style.setProperty('cursor', tippZiel(bildTreffer(x, y)) ? 'pointer' : 'default', 'important'); } catch (e) {}
+      }, 70);
+    }, true);
   }
   function druckWeg() {
     try { var alt = bildRahmen.contentDocument.querySelectorAll('[data-gedrueckt]'); for (var i = 0; i < alt.length; i++) alt[i].removeAttribute('data-gedrueckt'); } catch (e) {}
@@ -825,10 +862,23 @@
     try { doc.documentElement.setAttribute('data-nur-ansehen', ''); if (doc.body) doc.body.setAttribute('inert', ''); } catch (e2) {}
     return el;
   }
+  /** Der Knopf an dieser Stelle, der schon im Bild reagiert, sonst null. Haken und „weitere anzeigen“ gibt es nur auf der Startseite.
+      Links nach draußen öffnet das Bild bewusst nie, sein Inhalt soll nie bestimmen, welche fremde Adresse aufgeht. */
+  function tippZiel(el) {
+    if (!el || !el.closest) return null;
+    var ziel = el.closest('[data-tipp]');
+    if (ziel || bildTab !== '') return ziel;
+    return el.closest('#uebHinweisAufgaben [data-haken], #uebHinweisAufgaben [data-mehr]');
+  }
   function bildTipp(x, y, neuerTab) {
     if (!bildAn) return;
-    var el = bildTreffer(x, y);
-    var ziel = el && el.closest ? el.closest('[data-tipp]') : null;
+    var ziel = tippZiel(bildTreffer(x, y));
+    // Seit v1052: Was auf der Startseite schon im Bild wirklich etwas tut. Ein vorher gemerkter Wunsch bleibt dabei bestehen.
+    if (ziel && !ziel.hasAttribute('data-tipp')) {
+      if (ziel.hasAttribute('data-haken')) hakenTippen(ziel.getAttribute('data-haken'));
+      else { startOffen = !startOffen; startZeichnen(); }
+      return;
+    }
     wunschWeg();
     // Kein öffnender Knopf an der Stelle: Der Tipp tut still nichts. Ein vorher gemerkter Wunsch ist damit zurückgenommen.
     if (!ziel) { standSetzen(''); return; }
@@ -846,19 +896,181 @@
     // nichts, statt die Seite umzuschalten. Ist die echte Seite da, öffnet derselbe Klick dort den neuen Tab.
     if (neuerTab) { standSetzen(''); return; }
     try { ziel.setAttribute('data-gedrueckt', ''); } catch (e) {}
+    var bereich = tippBereich(k);
+    if (bereich !== null && bereich !== bildTab && BILDER.indexOf(bereich) !== -1) { bereichOeffnen(bereich, k); return; }
     wunsch = { k: k, zeit: Date.now() };
     standSetzen('Öffnet sich gleich …');
     wunschSenden();
   }
   /** Reicht einen gemerkten Tipp an die echte Seite, sobald sie da ist. Sie drückt den Knopf mit dieser Kennung und antwortet „getippt“. */
   function wunschSenden() {
-    if (!wunsch || !aktiv || !aktiv.da || aktiv.anmeldung) return;
+    if (!aktiv || !aktiv.da || aktiv.anmeldung) return;
+    // Seit v1052 zuerst der Bereich, dessen Bild schon da liegt, dann ein Tipp, der danach kam.
+    if (basis) { var b = basis; basis = null; tippLauf = bildLauf; tippFolge.push('bereich'); senden(aktiv, { was: 'tipp', k: b.k }); }
+    if (!wunsch) return;
     var w = wunsch;
     wunsch = null;
     if (Date.now() - w.zeit > WUNSCH_MAX) { druckWeg(); standSetzen(''); return; }
     tippLauf = bildLauf;
+    tippFolge.push('wunsch');
     senden(aktiv, { was: 'tipp', k: w.k });
   }
+
+  /* ================= Startseite sofort bedienen, seit v1052 (29.12.2026) =================
+     Mircos Wunsch: „Das Bild ist zwar da, aber das hilft mir nicht weiter, wenn ich das nicht direkt bedienen kann.“ Das große Dashboard
+     braucht je nach Gerät einige Sekunden, bis es bedienbar ist. Auf dem Sofortbild der Startseite geht deshalb schon vorher:
+     - Aufgaben abhaken und wieder öffnen. Die echte Startseite schickt ihre Liste mit („start“). Daraus wird die Karte „Heute zu
+       erledigen“ im Bild neu gezeichnet, mit dem Datum von jetzt. Ein Haken kommt in den Ausgang (verschlüsselt auf diesem Gerät, wie
+       die Bilder) und geht als „haken“ an das Dashboard, sobald es da ist, alle anderthalb Sekunden wieder, bis „haken-fertig“ kommt.
+       Dieselbe Kennung führt der Server nur einmal aus. Schließt man vorher, geht der Haken beim nächsten Öffnen raus.
+     - Einen Bereich öffnen: Gibt es von ihm ein Bild, steht es sofort da (bereichOeffnen), nicht erst nach dem Laden.
+     Das ist die einzige Ausnahme von „auf dem Bild wird nie gespeichert“. Sie gilt nur für die Startseite und nur für das Abhaken,
+     nie für Buchungen, Beträge oder Löschen. */
+  /* STARTKARTE-ANFANG, seit v1052. Die Karte „Heute zu erledigen“ der Startseite. Dieses Stück steht wortgleich in Index.html und in
+     rahmen/index.html (pruefung/rahmen/startsofort.js vergleicht beide): Das Dashboard zeichnet damit die echte Karte, die Rahmenseite
+     dieselbe Karte im Sofortbild, dort lässt sich schon abhaken, bevor Google geantwortet hat.
+     liste: Aufgaben mit id, titel, fuer, uhrzeit, faellig (JJJJ-MM-TT) und fertig. heute: JJJJ-MM-TT. offen: alle zeigen.
+     bild: für das Sofortbild, ohne onclick, die Rahmenseite hört selbst zu. esc: Text für HTML. zeichen: Strichzeichen nach Namen. */
+  var STARTKARTE_ZEIGEN = 8;
+  function startKarteTage(heute, faellig) {
+    var a = String(heute || '').split('-'), b = String(faellig || '').split('-');
+    var n = Math.round((Date.UTC(+b[0], +b[1] - 1, +b[2]) - Date.UTC(+a[0], +a[1] - 1, +a[2])) / 86400000);
+    return isFinite(n) ? n : 0;
+  }
+  function startKarteHtml(liste, heute, offen, bild, esc, zeichen) {
+    var offene = liste.filter(function (a) { return !a.fertig; });
+    var ueber = offene.filter(function (a) { return startKarteTage(heute, a.faellig) < 0; }).length;
+    var mehr = Math.max(0, liste.length - STARTKARTE_ZEIGEN), sicht = offen ? liste : liste.slice(0, STARTKARTE_ZEIGEN);
+    var zeilen = sicht.map(function (a) {
+      var tage = startKarteTage(heute, a.faellig), titel = esc(a.titel);
+      return '<div class="ueb-zeile' + (a.fertig ? ' fertig' : '') + '">'
+        + '<button type="button" class="ueb-haken" data-haken="' + esc(a.id) + '" aria-pressed="' + (a.fertig ? 'true' : 'false') + '" aria-label="' + (a.fertig ? 'Wieder öffnen: ' : 'Abhaken: ') + titel + '"'
+        + (bild ? '' : ' onclick="uebAbhaken(this.dataset.haken)"')
+        + ' title="' + (a.fertig ? 'Öffnet „' + titel + '“ wieder. Eine schon angelegte nächste Runde verschwindet dabei.' : 'Hakt „' + titel + '“ sofort ab. Bei wiederkehrenden Aufgaben kommt die nächste Runde von selbst. Noch einmal tippen öffnet sie wieder.') + '"><span>' + (a.fertig ? '✓' : '') + '</span></button>'
+        + '<span class="ueb-titel">' + titel + (a.fuer && a.fuer !== 'Mirco' ? ' <span class="af-chip ' + esc(a.fuer) + '">' + esc(a.fuer === 'Beide' ? 'beide' : a.fuer) + '</span>' : '') + '</span>'
+        + '<span class="wann' + (tage < 0 && !a.fertig ? ' spaet' : '') + '">' + (a.fertig ? 'erledigt' : tage < 0 ? 'seit ' + (-tage) + (tage === -1 ? ' Tag' : ' Tagen') : (a.uhrzeit ? esc(a.uhrzeit) + ' Uhr' : 'heute')) + '</span></div>';
+    }).join('');
+    return '<div class="ueb-hinweis' + (ueber ? ' achtung' : '') + '">'
+      + '<button type="button" class="ueb-hinweis-kopf" title="Öffnet die Schnellseite Aufgaben mit den Aufgaben von heute. Von dort führt das Häuschen zurück zur Startseite. Es wird nichts geändert."' + (bild ? ' data-tipp="g:schnell" data-tipp-gehe="schnell"' : ' onclick="schnellOeffnen(\'aufgaben\')"') + '>'
+      + zeichen(ueber ? 'gi-warn' : 'gi-haken') + '<span>' + (offene.length ? 'Heute zu erledigen: ' + offene.length + (ueber ? ', davon ' + ueber + ' überfällig' : '') : 'Für heute ist alles erledigt') + '</span>' + zeichen('gi-rechts') + '</button>'
+      + '<div class="ueb-hinweis-zeilen' + (sicht.length > 4 ? ' zwei' : '') + '">' + zeilen + '</div>'
+      + (mehr ? '<button type="button" class="wt-mini" data-mehr="1"' + (bild ? '' : ' onclick="uebAufgabenMehr()"') + ' aria-expanded="' + (offen ? 'true' : 'false') + '" title="' + (offen ? 'Zeigt wieder nur die ersten ' + STARTKARTE_ZEIGEN + ' Aufgaben.' : 'Zeigt hier alle ' + liste.length + ' Aufgaben von heute.') + ' Es wird nichts geändert.">'
+        + (offen ? 'weniger anzeigen' : (mehr === 1 ? 'eine weitere anzeigen' : mehr + ' weitere anzeigen')) + '</button>' : '')
+      + '</div>';
+  }
+  /* STARTKARTE-ENDE */
+  var startDaten = null, startOffen = false, ausgang = [], ausgangUhr = 0;
+  var basis = null, zielBild = null, tippFolge = [];
+
+  function heuteIso() { var d = new Date(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+  function textWeg(s) { return String(s === null || s === undefined ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
+  function zeichen(name) { return '<svg class="gic" aria-hidden="true"><use href="#' + name + '"></use></svg>'; }
+  function kurz(v, n) { return typeof v === 'string' ? v.slice(0, n) : ''; }
+  function dabeiMerken(name, wert) {
+    if (bildSperre) return;
+    if (!wert) { speicher('bilder', 'readwrite', function (s) { return s.delete(name); }).catch(function () {}); return; }
+    verschluesseln(wert).then(function (v) { return speicher('bilder', 'readwrite', function (s) { return s.put({ tab: name, iv: v.iv, daten: v.daten, zuletzt: Date.now() }); }); }).catch(function () {});
+  }
+  function ausgangMerken() { dabeiMerken('start-ausgang', ausgang.length ? ausgang : null); }
+  /** Liste der Startseite und wartende Haken vom letzten Mal, einmal beim Start gelesen. */
+  var startGelesen = Promise.all(['start-daten', 'start-ausgang'].map(function (n) {
+    return speicher('bilder', 'readonly', function (s) { return s.get(n); }).then(function (e) { return e ? entschluesseln(e) : null; }).catch(function () { return null; });
+  })).then(function (w) {
+    if (!startDaten && w[0] && Array.isArray(w[0].liste)) startDaten = w[0];
+    if (Array.isArray(w[1])) ausgang = w[1].filter(function (h) { return h && Date.now() - h.um < BILD_TAGE * 86400000; }).concat(ausgang);
+    hakenSenden();
+  }).catch(function () {});
+
+  /** „start“ vom Dashboard: die Aufgaben von heute. Nur Text, geprüft und gekürzt. */
+  function startMerken(d) {
+    if (bildSperre || !Array.isArray(d.liste) || !/^\d{4}-\d\d-\d\d$/.test(d.heute || '')) return;
+    startDaten = { heute: d.heute, liste: d.liste.slice(0, 60).filter(function (a) { return a && kurz(a.id, 80) && /^\d{4}-\d\d-\d\d$/.test(a.faellig || ''); }).map(function (a) {
+      return { id: kurz(a.id, 80), titel: kurz(a.titel, 300), fuer: kurz(a.fuer, 20), uhrzeit: kurz(a.uhrzeit, 5), faellig: a.faellig, fertig: a.fertig === true, fertigUm: a.fertig === true ? Date.now() : 0 };
+    }) };
+    dabeiMerken('start-daten', startDaten);
+    startZeichnen();
+  }
+  /** Die Liste mit allen wartenden Haken. Was länger als eine Minute erledigt ist, fällt heraus, wie auf der echten Seite. */
+  function startListe() {
+    if (!startDaten) return [];
+    var liste = startDaten.liste.map(function (a) { return Object.assign({}, a); });
+    ausgang.forEach(function (h) { liste.forEach(function (a) { if (a.id === h.id) { a.fertig = h.erledigt; a.fertigUm = Date.now(); } }); });
+    return liste.filter(function (a) { return !(a.fertig && Date.now() - a.fertigUm > 60000); });
+  }
+  function startZeichnen() {
+    if (!bildAn || bildTab !== '' || !startDaten) return;
+    try {
+      var box = bildRahmen.contentDocument.getElementById('uebHinweisAufgaben'), liste = startListe();
+      if (!box) return;
+      box.style.display = liste.length ? 'block' : 'none';
+      box.innerHTML = liste.length ? startKarteHtml(liste, heuteIso(), startOffen, true, textWeg, zeichen) : '';
+      // Die Zahl am Knopf „Privat“ zählt dieselben Aufgaben.
+      var zahl = bildRahmen.contentDocument.getElementById('kopfAufgabenZahl'), offen = liste.filter(function (a) { return !a.fertig; }).length;
+      if (zahl) { zahl.textContent = offen ? String(offen) : ''; zahl.style.display = offen ? 'inline-block' : 'none'; }
+    } catch (e) {}
+  }
+  /** Das Bild der Startseite an die Uhrzeit von jetzt anpassen: Aufgaben neu, New York mit richtiger Zeit. Ist das Bild von einem
+      anderen Tag, stehen Termine und „Dein Tag“ blass da, damit niemand die von gestern für die von heute hält. */
+  function startBeleben() {
+    startZeichnen();
+    try {
+      var doc = bildRahmen.contentDocument, d = new Date(bildZeit);
+      if (d.toDateString() !== new Date().toDateString()) doc.documentElement.setAttribute('data-anderer-tag', '');
+      var ny = doc.getElementById('nyZeit');
+      if (ny && Date.now() - bildZeit > 60000) {
+        ny.textContent = new Intl.DateTimeFormat('de-DE', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date());
+        ['nyTag', 'nyStatus'].forEach(function (id) { var x = doc.getElementById(id); if (x) x.textContent = ''; });
+        var punkt = doc.getElementById('nyPunkt'); if (punkt) punkt.className = 'ny-punkt';
+      }
+    } catch (e) {}
+  }
+  function hakenTippen(id) {
+    var a = startListe().filter(function (x) { return x.id === id; })[0];
+    if (!a) return;
+    var kennung = Array.prototype.map.call(crypto.getRandomValues(new Uint8Array(16)), function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+    ausgang.push({ auftrag: kennung, id: a.id, titel: a.titel, fuer: a.fuer, uhrzeit: a.uhrzeit, faellig: a.faellig, erledigt: !a.fertig, um: Date.now() });
+    ausgangMerken();
+    startZeichnen();
+    hakenSenden();
+  }
+  /** Schickt alle wartenden Haken an das Dashboard, auch wenn es gerade unsichtbar im Hintergrund liegt, und wiederholt es, bis sie bestätigt sind. */
+  function hakenSenden() {
+    clearTimeout(ausgangUhr);
+    if (!ausgang.length) return;
+    var f = becken.dashboard;
+    if (f && f.da && !f.anmeldung) senden(f, { was: 'haken', liste: ausgang });
+    ausgangUhr = setTimeout(hakenSenden, 1500);
+  }
+  function hakenFertig(d) {
+    var h = ausgang.filter(function (x) { return x.auftrag === d.auftrag; })[0];
+    if (!h) return;
+    ausgang = ausgang.filter(function (x) { return x !== h; });
+    ausgangMerken();
+    if (startDaten) startDaten.liste.forEach(function (a) { if (a.id === h.id) { a.fertig = d.ok === true ? h.erledigt : !h.erledigt; a.fertigUm = a.fertig ? Date.now() : 0; } });
+    if (startDaten) dabeiMerken('start-daten', startDaten);
+    startZeichnen();
+  }
+
+  /** Welchen Bereich öffnet ein Knopf mit dieser Kennung? Name wie in der Adresse, '' für die Startseite, null: keinen, den man hier kennt. */
+  function tippBereich(k) {
+    var m = /^k:\s*(?:return\s+)?switchNavTab\('([a-z]{1,30})-tab'/.exec(k);
+    if (m) return m[1] === 'uebersicht' ? '' : m[1];
+    return /^k:\s*uebZurForm\(/.test(k) ? 'form' : /^k:\s*uebZumTraining\(/.test(k) ? 'training' : null;
+  }
+  /** Öffnet einen Bereich des großen Dashboards, bevor es da ist: Sein letztes Bild steht sofort da, der Tipp geht an die echte Seite,
+      sobald sie da ist (basis). Ohne gemerktes Bild bleibt das alte stehen, bis die echte Seite den Bereich zeigt. */
+  function bereichOeffnen(tab, k) {
+    basis = aktiv && !aktiv.da && tab === aktiv.tab ? null : { k: k, zeit: Date.now() };
+    var ziel = zielBild = { tab: tab, getippt: false };
+    standSetzen('Öffnet sich gleich …');
+    bildZeigen(tab, true).then(function (da) {
+      if (da || zielBild !== ziel) return;
+      zielBild = null;
+      if (ziel.getippt) bildWeg(true, true);
+    });
+    wunschSenden();
+  }
+  function zielWeg() { basis = null; zielBild = null; tippFolge = []; }
 
   /* ================= Gemerkte Wege und Vorladen, seit v575 =================
      Wer von einer Seite regelmäßig auf dieselbe andere wechselt (etwa von der Schnellseite Aufgaben zur Startseite), bekommt diese
