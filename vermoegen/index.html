@@ -308,7 +308,8 @@
     // Von außen lässt sich nicht sehen, ob Google im Rahmen etwas anzeigt. Deshalb kommt nach einer Weile
     // ein kleiner Hinweis mit Auswegen. Meldet sich das Dashboard vorher (Nachricht „da“), bleibt er weg.
     clearTimeout(wecker);
-    if (!f.da) wecker = setTimeout(function () { hilfe.style.display = 'block'; }, 12000);
+    // Seit v1105: Antwortet das Dashboard trotz Netz nicht (Notaus), fliegt dabei raus, was länger als drei Tage keinen echten Kontakt hatte.
+    if (!f.da) wecker = setTimeout(function () { hilfe.style.display = 'block'; if (navigator.onLine !== false) aufraeumen(3); }, 12000);
   }
 
   /** Fragt eine wache Seite, ob sie den Bereich zeigen kann. Ohne Antwort in 0,7 Sekunden wird neu geladen. */
@@ -345,7 +346,8 @@
   document.getElementById('direkt').addEventListener('click', function () { var a = lesen(); if (a) window.open(a, '_blank', 'noopener'); });
   document.getElementById('neuLaden').addEventListener('click', function () { var a = lesen(); if (a) zeigen(a, startTab(), true); });
   // Mit der Adresse gehen auch alle Sofortbilder dieses Geräts (seit v566) und die gemerkten Wege (seit v575).
-  document.getElementById('vergessen').addEventListener('click', function () { ausgang = []; loeschen(); bilderVergessen(); wegeVergessen(); einrichtenZeigen(''); });
+  document.getElementById('vergessen').addEventListener('click', function () { allesVergessen(); einrichtenZeigen(''); });
+  function allesVergessen() { vergessen = true; ausgang = []; loeschen(); bilderVergessen(); wegeVergessen(); }
   document.getElementById('hilfeZu').addEventListener('click', function () { hilfe.style.display = 'none'; });
   // Notausgang seit v575: Hängt eine alte Fassung dieser Rahmenseite im Zwischenspeicher, holt dieser Knopf sie frisch von GitHub.
   document.getElementById('frisch').addEventListener('click', frischHolen);
@@ -515,9 +517,10 @@
        abhaken, speichern oder löschen, bekommen nie eine Kennung. Führt der Tipp auf eine andere Seite des Dashboards
        (data-tipp-gehe), wechselt die Rahmenseite sofort, ohne auf die Seite dahinter zu warten. Jeder andere Tipp tut still nichts.
      - Gespeichert in IndexedDB dieses Geräts, verschlüsselt mit AES-GCM. Der Schlüssel liegt nicht auslesbar daneben. Das schützt
-       die Dateien auf dem Gerät, nicht vor einem Skript derselben Herkunft (pippomirco.github.io): Darum darf es dort keine weiteren
-       Seiten mit Skripten geben (geprüft am 24.11.2026: es gibt nur das Repo dashboard).
-     - Es ist eine Anzeigekopie, nie ein Speicher des Dashboards. Bilder verfallen nach 14 Tagen ohne Öffnen und verschwinden ganz bei
+       die Dateien auf dem Gerät, nicht vor einem Skript derselben Herkunft (pippomirco.github.io). Dort liegen außer dieser Seite noch
+       /familie/, /jojo/ und /spiele/ (Stand 01.01.2027), ein fremdes Skript in einer davon käme also auch an diese Bilder.
+     - Es ist eine Anzeigekopie, nie ein Speicher des Dashboards. Bilder verfallen 14 Tage nach dem letzten echten Laden (seit v1105, das
+       Ansehen allein verlängert nichts mehr), nach einem Tag, wenn das Dashboard beim Öffnen nicht antwortet, und verschwinden ganz bei
        „vergessen“ (Notaus, alle Geräte abmelden, neuer Code), bei der Anmeldeseite und bei „Adresse neu hinterlegen“.
      - Welche Seiten ein Bild bekommen, steht in BILDER (aus pruefung/rahmen/orte.js, Merkmal bild). */
   var bildRahmen = document.getElementById('bild');
@@ -606,6 +609,8 @@
         var n = el.attributes[a].name.toLowerCase(), v = el.attributes[a].value;
         if (n.indexOf('on') === 0 || n === 'srcdoc' || n === 'autofocus' || n === 'contenteditable'
           || (/^(href|src|action|formaction|xlink:href|poster|data|background|ping)$/.test(n) && /^\s*(javascript|vbscript|data:text\/html)/i.test(v))) el.removeAttribute(el.attributes[a].name);
+        // Seit v1105: Zugangscode und Schlüssel stehen in manchen Links der Seiten. Im Bild braucht sie keiner, sie würden nur mitgespeichert.
+        else if (/[?&](code|wz|kh)=/i.test(v)) el.setAttribute(el.attributes[a].name, v.replace(/([?&])(?:code|wz|kh)=[^&#"']*/gi, '$1'));
       }
     }
     return doc.body.innerHTML;
@@ -638,14 +643,15 @@
     }
     schritte.then(function () { return verschluesseln(inhalt); }).then(function (v) {
       return speicher('bilder', 'readwrite', function (s) { return s.put({ tab: d.tab, iv: v.iv, daten: v.daten, zuletzt: jetzt }); });
-    }).then(aufraeumen).catch(function () {});
+    }).then(function () { return aufraeumen(); }).catch(function () {});
   }
 
-  /** Bilder, die 14 Tage nicht geöffnet wurden, und Gestaltungen, die kein Bild mehr braucht, fliegen raus. */
-  function aufraeumen() {
-    var grenze = Date.now() - BILD_TAGE * 24 * 3600 * 1000;
+  /** Bilder, die älter sind als BILD_TAGE (oder tage), und Gestaltungen, die kein Bild mehr braucht, fliegen raus. */
+  function aufraeumen(tage) {
+    // Wartende Haken sind Eingaben, die bleiben immer die vollen 14 Tage.
+    var grenze = function (tab) { return Date.now() - (tab === 'start-ausgang' ? BILD_TAGE : tage || BILD_TAGE) * 24 * 3600 * 1000; };
     return speicher('bilder', 'readonly', function (s) { return s.getAll(); }).then(function (bilder) {
-      var alt = (bilder || []).filter(function (b) { return !(b.zuletzt >= grenze); }).map(function (b) { return b.tab; });
+      var alt = (bilder || []).filter(function (b) { return !(b.zuletzt >= grenze(b.tab)); }).map(function (b) { return b.tab; });
       return Promise.all(alt.map(function (t) { return speicher('bilder', 'readwrite', function (s) { return s.delete(t); }); })).then(function () {
         return Promise.all((bilder || []).filter(function (b) { return alt.indexOf(b.tab) === -1; }).map(function (b) {
           return entschluesseln(b).then(function (x) { return x.cssId; }, function () { return ''; });
@@ -696,11 +702,9 @@
     var lauf = ++bildLauf;
     if (!wechsel) bildWeg(false);
     if (BILDER.indexOf(tab) === -1) return Promise.resolve(false);
-    var eintrag;
     return speicher('bilder', 'readonly', function (s) { return s.get(tab); }).then(function (e) {
       if (!e || lauf !== bildLauf) return null;
       if (!(e.zuletzt >= Date.now() - BILD_TAGE * 24 * 3600 * 1000)) return null;
-      eintrag = e;
       return entschluesseln(e);
     }).then(function (inhalt) {
       if (!inhalt || lauf !== bildLauf) return null;
@@ -736,9 +740,6 @@
       bildRahmen.style.display = 'block';
       bildAn = true; bildTab = tab; bildZeit = x.inhalt.zeit;
       standSetzen('');
-      // Öffnen zählt als Benutzung: Die 14 Tage beginnen neu.
-      eintrag.zuletzt = Date.now();
-      speicher('bilder', 'readwrite', function (s) { return s.put(eintrag); }).catch(function () {});
       // Ist die Seite schon da, meldet aber kein „bereit“ (ältere Fassung, Daten hängen), weicht das Bild nach BILD_NACH_DA trotzdem.
       if (aktiv.da) { clearTimeout(bildWecker); bildWecker = setTimeout(function () { bildWeg(true); }, BILD_NACH_DA); }
       return true;
@@ -959,7 +960,7 @@
       + '</div>';
   }
   /* STARTKARTE-ENDE */
-  var startDaten = null, startOffen = false, ausgang = [], ausgangUhr = 0;
+  var startDaten = null, startOffen = false, ausgang = [], ausgangUhr = 0, vergessen = false;
   var basis = null, zielBild = null, tippFolge = [];
 
   function heuteIso() { var d = new Date(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
@@ -976,6 +977,7 @@
   var startGelesen = Promise.all(['start-daten', 'start-ausgang'].map(function (n) {
     return speicher('bilder', 'readonly', function (s) { return s.get(n); }).then(function (e) { return e ? entschluesseln(e) : null; }).catch(function () { return null; });
   })).then(function (w) {
+    if (vergessen) return;
     if (!startDaten && w[0] && Array.isArray(w[0].liste)) startDaten = w[0];
     if (Array.isArray(w[1])) ausgang = w[1].filter(function (h) { return h && Date.now() - h.um < BILD_TAGE * 86400000; }).concat(ausgang);
     hakenSenden();
@@ -1154,6 +1156,8 @@
     var ja = false;
     try { ja = window.confirm('Dieses Gerät ist schon mit deinem Dashboard eingerichtet (' + ende(bisher) + '). Der Link will auf eine andere Adresse umstellen (' + ende(ausLink) + '). Nur bestätigen, wenn du den Link gerade selbst aus deinem Dashboard geholt hast.'); } catch (e) { ja = false; }
     if (!ja) { ausLink = ''; wzAusLink = null; khAusLink = null; }
+    // Seit v1105: Bilder, wartende Haken und Schlüssel gehören zur alten Adresse, die neue bekommt nichts davon.
+    else allesVergessen();
   }
   if (ausLink) schreiben(ausLink);
   if (ausLink && wzAusLink) { try { localStorage.setItem(WZ_SPEICHER, wzAusLink[1]); } catch (e) {} }
