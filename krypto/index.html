@@ -60,6 +60,8 @@
     padding: 5px 12px; font-size: 12.5px; line-height: 1.4; box-shadow: 0 4px 14px rgba(0, 0, 0, .35);
     -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); pointer-events: none; }
   #stand.alt { background: rgba(230, 159, 0, .95); color: #10203a; border-color: rgba(0, 0, 0, .2); font-weight: 700; }
+  /* Seit v1106 steht am Handy oben im Dashboard der Name der Seite. Die Zeile rückt darunter, genau über „Stand … Uhr“ im Bild. */
+  @media (max-width: 760px) { #stand.tiefer { top: calc(52px + env(safe-area-inset-top)); padding: 3px 11px; font-size: 12px; } }
   #stand .punkt { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #56B4E9; margin-right: 7px; vertical-align: 1px; }
   #stand.alt .punkt { background: #10203a; }
   @media (prefers-reduced-motion: reduce) { #bild { transition: none; } }
@@ -527,7 +529,7 @@
   var standLeiste = document.getElementById('stand');
   var BILD_DB = 'dashboard_sofortbild', BILD_TAGE = 14, BILD_MAX = 1000000, CSS_MAX = 1500000;
   var messung = null, ersteMessung = true;
-  var bildAn = false, bildLauf = 0, bildWecker = 0, bildTab = '', bildZeit = 0;
+  var bildAn = false, bildLauf = 0, bildWecker = 0, bildTab = '', bildZeit = 0, bildKopf = false;
   // Seit v575: ein gemerkter Tipp (wunsch), der an die echte Seite geht, sobald sie da ist. Älter als WUNSCH_MAX wird er verworfen.
   var wunsch = null, tippLauf = -1, rollWarten = null, rollNr = 0;
   var WUNSCH_MAX = 20000, ROLL_WARTEN = 160;
@@ -692,7 +694,7 @@
     punkt.className = 'punkt';
     standLeiste.appendChild(punkt);
     standLeiste.appendChild(document.createTextNode(zusatz ? zusatz : standText(bildZeit, bildTab)));
-    standLeiste.className = (bildTab === 'trading' || bildTab === 'medikamente') ? 'alt' : '';
+    standLeiste.className = ((bildTab === 'trading' || bildTab === 'medikamente') ? 'alt' : '') + (bildKopf ? ' tiefer' : '');
     standLeiste.style.display = 'block';
   }
 
@@ -714,6 +716,11 @@
     }).then(function (x) { return x && tab === '' ? startGelesen.then(function () { return x; }) : x; }).then(function (x) {
       // Kam die echte Seite schon an (oder wurde inzwischen gewechselt), wird nichts mehr gezeigt.
       if (!x || lauf !== bildLauf || !aktiv || (aktiv.bereit && !wechsel) || aktiv.anmeldung) return false;
+      // Seit v1106 hat das Dashboard bis 760 px einen schlanken Kopf und darüber den großen, im Bild steht nur der, der beim Aufnehmen zu
+      // sehen war. Ein Bild mit dem falschen (von vor v1106, oder der Fold wurde seitdem auf- oder zugeklappt) wird übersprungen, sonst
+      // spränge beim Wechsel zur echten Seite alles.
+      var schlank = x.inhalt.html.indexOf('id="kopfSchlank"') !== -1, gross = x.inhalt.html.indexOf('class="nav-bar"') !== -1;
+      if (window.innerWidth <= 760 ? gross && !schlank : schlank) return false;
       // Zusatz zur Gestaltung der Seite: nichts bewegt sich von selbst, nichts lässt sich anfassen (zweites Netz neben inert),
       // kein Wartezeiger. Scrollen bleibt, das macht der Browser. Ein gemerkter Tipp sieht kurz gedrückt aus.
       var extra = '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}'
@@ -738,7 +745,7 @@
         + '<body' + attrText(x.inhalt.bodyAttr) + ' inert="">' + x.inhalt.html + '</body></html>';
       bildRahmen.classList.remove('weg');
       bildRahmen.style.display = 'block';
-      bildAn = true; bildTab = tab; bildZeit = x.inhalt.zeit;
+      bildAn = true; bildTab = tab; bildZeit = x.inhalt.zeit; bildKopf = schlank;
       standSetzen('');
       // Ist die Seite schon da, meldet aber kein „bereit“ (ältere Fassung, Daten hängen), weicht das Bild nach BILD_NACH_DA trotzdem.
       if (aktiv.da) { clearTimeout(bildWecker); bildWecker = setTimeout(function () { bildWeg(true); }, BILD_NACH_DA); }
